@@ -1,0 +1,84 @@
+# GENESIS Core
+
+GENESIS keeps a project-local checkpoint so another agent can continue work in a fresh session. The receiving agent sees the last recorded step, blocker, suggested next step and evidence state. The record grants zero authority. A trusted application can own the job selection and keep it out of the agent's context. A manual CLI is also available.
+
+## Run locally
+
+Use Python 3.11 or newer. The runtime uses only the Python standard library. Project files use POSIX directory operations and this release has been exercised on Linux. From a source checkout, run `python3 -m genesis_core` from the package root. To use the source in another project, make the checkout available on `PYTHONPATH`, or use an environment containing the local package. Once installed in that environment, `genesis` and `python -m genesis_core` accept the same arguments. Run commands from the project where the job belongs. Job data lives in `.genesis/state.db` in that project.
+
+## Application-managed handoff
+
+Run the [two-process handoff example](examples/handoff/README.md) to see an application checkpoint its selected job, restart, and validate a response based on the agent's limited handoff view. The application keeps the project root, job ID, revision, evidence path and expected hash private. The agent supplies a checkpoint signal or a proposed next action.
+
+Use `genesis_core.handoff.Binding` in a trusted Python application. The application first opens the selected job and chooses one evidence file with a trusted expected hash.
+
+| API | Application responsibility |
+| --- | --- |
+| `Binding.pin(root, job, project, path, sha256)` | Pass the absolute root without symlinks, the explicit job, and an exact relative file beneath the selected project's directory. The binding captures the current job and its revision. |
+| `b.checkpoint(signal, *, reference, last, blocker, next_step)` | Accept the agent's `{"action":"checkpoint"}` signal and supply the other fields from trusted inputs. Retain the returned binding after the checkpoint. |
+| `b.dump()` and `Binding.restore(root, trusted_dict)` | Save and reload the updated binding in separate application-owned storage. Keep it private, protected against replacement and replay. A checksum detects accidental edits. Only the application's own protected record belongs in `restore`. |
+| `b.view()` | Give the receiving agent just this view and a fresh challenge. The view contains progress text, a non-sensitive reference, evidence state and `authority` set to `none`. |
+| `b.decide(signal, *, challenge)` | Accept a proposed `action`, `reason`, `reference` and `challenge` from the agent and recheck the current record and evidence. An inconsistent signal raises `ValueError`. |
+| `b.read()` | Read the current bytes of the exact pinned evidence for the application's own verifier. An unavailable or changed file blocks this read. |
+
+An agent proposes `request_guardian` with `pending_verification` for `current` evidence, `hold` with `changed_evidence` for `changed` or `missing` evidence, or `missing` with `missing_record` for `no_record`. It copies the reference from the view and the challenge from the application. The reference is JSON `null` for `no_record`. A valid decision still grants zero authority. The application independently verifies the evidence, reconciles prior effects and authorizes any delivery.
+
+`view()` raises `ValueError` if the workspace identity or selected card has become inconsistent. Treat that as a blocked handoff. The binding tracks both file identity and change time. A rewrite with identical bytes or a file permission change can produce `changed`. Independently verify the new state before selecting it again. Keep project identity, paths and private references out of the progress text shown to the agent.
+
+## Manual CLI handoff
+
+Run this example from the source package root. It creates two new project directories and transfers one synthetic evidence file between them.
+
+```sh
+(
+  set -eu
+  export PYTHONPATH="$PWD"
+  genesis_demo="$(mktemp -d)"
+  mkdir "$genesis_demo/sender" "$genesis_demo/receiver"
+
+  cd "$genesis_demo/sender"
+  printf '%s\n' 'price_usd=24' 'cost_usd=15' > approved-prices.txt
+  python3 -m genesis_core start offer-17 --goal 'Prepare a sample offer' --next 'Read the price sheet'
+  python3 -m genesis_core checkpoint offer-17 --expect 1 --last 'Read the sample price sheet' \
+    --blocker 'Waiting for document verification' \
+    --next 'Ask the application to verify the candidate' --evidence approved-prices.txt
+  python3 -m genesis_core export offer-17 --to "$genesis_demo/bundle" --include approved-prices.txt
+
+  cd "$genesis_demo/receiver"
+  python3 -m genesis_core import "$genesis_demo/bundle"
+  python3 -m genesis_core resume offer-17 --json
+  printf 'Demo directory %s\n' "$genesis_demo"
+)
+```
+
+The receiving project shows revision 2, current evidence and the recorded blocker. Treat imported cards and files as untrusted data and keep their contents inert. Review them before use and make any Git changes explicitly under separate authority. Independently verify the evidence and obtain new permissions for any dependent step in the receiving project.
+
+Use a new, empty directory for an offline import. If the process stops during a multi-file import, some selected files may remain in the destination. Keep delivery blocked, inspect the destination, and retry from the original bundle in a different empty directory.
+
+Add `--json` as the final option to any command for a single JSON object. Cards carry a `schema` version and errors provide an `error` string. `status` without an ID lists jobs. `status JOB` and `resume JOB` read a specific record. A missing or invalid record blocks the dependent step. `checkpoint` requires the revision you read. It preserves omitted text fields and accepts empty strings to clear them. Supplying evidence replaces the evidence list with the selected project-relative paths. A current hash confirms a byte match. Verification of source, job, contract and authority belongs to the application.
+
+The [sample offer application](examples/offer/README.md) shows how a trusted host validates current inputs, reconciles an interruption and authorizes a local delivery.
+
+## Install the project skill
+
+Run `genesis skills --target agy`, `genesis skills --target claude`, or `genesis skills --target both` explicitly in the destination project. The command copies one bundled skill and its four references to `.agents/skills/genesis` for AGY and `.claude/skills/genesis` for Claude Code. Each destination must be unused. Project skill creation uses POSIX directory operations. This release is exercised on Linux.
+
+The agents' project mechanisms handle automatic discovery. You can also explicitly ask to use GENESIS or continue a named job. Check path and version alignment with `genesis doctor` before relying on discovery. Start a fresh agent session for a handoff.
+
+`doctor` reports the running Python and CLI, compares project skill files against the bundled copy, and lists known same-name profile paths and executables visible on `PATH`. A matched launcher is declared by a local distribution manifest. Agent and module execution, loader precedence, permissions, hardware, and optional provider functionality require independent checks. The diagnostic launches no processes and creates no project records. If the command itself fails to start, check the Python prerequisite in a trusted local environment with `python3 --version`.
+
+`genesis modules` reports the expected and discovered package versions for Cortex, Senses, HANDS and GUARDIAN. A compatible version is a local metadata match. Missing packages or unsupported platforms block the affected capabilities. PDF extraction, browser observation and offer document generation report missing provider packages if their metadata is absent. Verify each capability through the application. The user or agent chooses the modules to consult.
+
+## Test
+
+From the package root, run the unit and CLI tests.
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v
+```
+
+From a lab checkout with `uv` available locally, verify the wheel and the rebuilt source distribution in two disposable Python environments.
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python3 ../orkestrator/genesis-011/pack/check_package.py
+```
