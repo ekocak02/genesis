@@ -20,6 +20,8 @@ CANDIDATE = Path("candidate")
 INTENT = Path("delivery.intent")
 RECEIPT = Path("delivery.receipt")
 REPAIR = Path("repair.used")
+FINAL_LAST = "Recipient files matched the local manifest"
+FINAL_NEXT = "Inspect recipient. Do not resend."
 CARD = ("card mismatch", "Compare the explicit job and its revision with the host journal.")
 SOURCE = ("source changed", "Review the source and obtain a fresh approval for a separate job.")
 OUTPUT = ("candidate changed", "Inspect HANDS status and both original outputs.")
@@ -45,9 +47,11 @@ def save(path, value):
         os.fsync(stream.fileno())
 
 
-def update(state):
-    pending = JOB.with_suffix(".pending")
+def update(state, cut=None):
+    # Only host.json is committed. Never reuse or promote an abandoned write.
+    pending = JOB.with_suffix(f".{secrets.token_hex(12)}.pending")
     save(pending, state | {"checksum": digest(encode(state))})
+    interrupt(cut, "pending")
     os.replace(pending, JOB)
 
 
@@ -71,17 +75,18 @@ def cli(command, job, *options):
     card = json.loads(run.stdout)
     require(card["schema"] == 1 and card["id"] == job and card["authority"] == "none", *CARD)
     require(all(item["state"] == "current" for item in card["evidence"]), *EVIDENCE)
-    return {key: card[key] for key in ("id", "goal", "reference", "revision", "last",
-                                      "blocker", "next", "evidence")}
+    del card["schema"], card["authority"]
+    return card
 
 
-def checkpoint(state, last, action, blocker=""):
+def checkpoint(state, last, action, blocker="", *, cut=None):
     options = ["--expect", str(state["card"]["revision"]), "--last", last,
                "--next", action, "--blocker", blocker]
     for name in sorted(state["proof"]):
         options += ["--evidence", name]
     card = cli("checkpoint", state["job"], *options)
     require({item["path"]: item["sha256"] for item in card["evidence"]} == state["proof"], *EVIDENCE)
+    interrupt(cut, "checkpoint")
     state["card"] = card
     update(state)
 
@@ -144,7 +149,20 @@ def refresh(state):
     require(set(proof) == required, *EVIDENCE)
     for name, sha in proof.items():
         require(digest(read(name)) == sha, *EVIDENCE)
-    require(cli("resume", job) == state["card"], *CARD)
+    card = cli("resume", job)
+    previous = state["card"]
+    if card == previous:
+        return None
+
+    # Only the final delivery checkpoint may precede its host journal update.
+    require(state["dispatch"] is not None and not state["terminal"] and state["writes"] == 1
+            and state["checks"] > 0 and state["deliveries"] == 0, *CARD)
+    final_proof = proof | {str(RECEIPT): digest(encode(state["dispatch"]))}
+    evidence = [dict(path=name, sha256=sha, state="current") for name, sha in sorted(final_proof.items())]
+    expected = previous | dict(revision=previous["revision"] + 1, last=FINAL_LAST, next=FINAL_NEXT,
+                               blocker="", evidence=evidence)
+    require(card == expected, *CARD)
+    return card
 
 
 def payload(folder, issue):
@@ -243,13 +261,39 @@ def verify(state, files):
     return host, report
 
 
+def delivery_intent(state, files):
+    from genesis_guardian.core import digest as contract_digest
+
+    grant = state["grant"]
+    operation = grant["operation"]
+    outputs = manifest(files)
+    name = f"verification-{state['checks']}.json"
+    data = read(name)
+    require(digest(data) == state["proof"].get(name), *EVIDENCE)
+    record = json.loads(data)
+    report = record["report"]
+    run = f"{operation}-{state['checks']}"
+    runs = {run, run + "-repair"} if state["repaired"] else {run}
+    require(report["verdict"] == "ACCEPT" and report["run_id"] in runs
+            and report["artifacts"] == outputs
+            and report["contract_hash"] == contract_digest(record["contract"])
+            and report["sources"] == record["contract"]["sources"]
+            and report["sources"]["grant"] == digest(encode(grant)), *UNCERTAIN)
+    legacy = dict(operation=operation, outputs=outputs)
+    # Only an already committed legacy dispatch can select the shorter format.
+    if state["dispatch"] == legacy:
+        return legacy
+    return dict(**legacy, destination=grant["destination"], run_id=report["run_id"],
+                contract_hash=report["contract_hash"], binding=report["binding"])
+
+
 def resume(state, cut):
-    refresh(state)
+    committed = refresh(state)
     if state["terminal"]:
         raise Stop(**state["terminal"])
     files = reconcile(state, cut)
-    intent = dict(operation=state["grant"]["operation"], outputs=manifest(files))
     if state["dispatch"] is not None:
+        intent = delivery_intent(state, files)
         require(state["dispatch"] == intent, *UNCERTAIN)
         require(read(INTENT, UNCERTAIN) == encode(intent) and payload(RECIPIENT, UNCERTAIN) == files,
                 *UNCERTAIN)
@@ -260,18 +304,33 @@ def resume(state, cut):
         interrupt(cut, "guardian")
         refresh(state)
         require(payload(CANDIDATE, OUTPUT) == files, *OUTPUT)
+        intent = delivery_intent(state, files)
         state["dispatch"] = intent
-        update(state)
+        update(state, cut)
+        interrupt(cut, "dispatch")
         save(INTENT, intent)
+        interrupt(cut, "intent")
         delivery = host.deliver(files, RECIPIENT, run_id=report["run_id"])
-        require(delivery["delivered"] is True and delivery["binding"] == report["binding"], *UNCERTAIN)
+        require(delivery["delivered"] is True and delivery["run_id"] == intent["run_id"]
+                and delivery["binding"] == intent["binding"], *UNCERTAIN)
         interrupt(cut, "delivery")
         require(payload(RECIPIENT, UNCERTAIN) == files, *UNCERTAIN)
     if not state["deliveries"]:
-        save(RECEIPT, intent)
+        if committed is None and not os.path.lexists(RECEIPT):
+            save(RECEIPT, intent)
+            interrupt(cut, "receipt")
+        receipt = read(RECEIPT, UNCERTAIN)
+        require(receipt == encode(intent), *UNCERTAIN)
+        if committed is not None:
+            # Recheck after validating HANDS, Guardian, intent, recipient and receipt.
+            require(refresh(state) == committed, *CARD)
         state["deliveries"] = 1
-        state["proof"][str(RECEIPT)] = digest(read(RECEIPT))
-        checkpoint(state, "Recipient files matched the local manifest", "Inspect recipient. Do not resend.")
+        state["proof"][str(RECEIPT)] = digest(receipt)
+        if committed is None:
+            checkpoint(state, FINAL_LAST, FINAL_NEXT, cut=cut)
+        else:
+            state["card"] = committed
+            update(state)
     require(read(RECEIPT, UNCERTAIN) == encode(intent), *UNCERTAIN)
 
 
@@ -283,7 +342,8 @@ def main():
     init.add_argument("--transport", choices=["clean", "padding", "persistent"], default="clean")
     run = commands.add_parser("resume")
     run.add_argument("job", choices=PRICES)
-    run.add_argument("--interrupt", choices=["hands", "guardian", "delivery"])
+    run.add_argument("--interrupt", choices=["hands", "guardian", "pending", "dispatch",
+                                       "intent", "delivery", "receipt", "checkpoint"])
     args = parser.parse_args()
     os.umask(0o077)
     lock = None

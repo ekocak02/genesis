@@ -53,9 +53,9 @@ Run this example from the source package root. It creates two new project direct
 
 The receiving project shows revision 2, current evidence and the recorded blocker. Treat imported cards and files as untrusted data and keep their contents inert. Review them before use and make any Git changes explicitly under separate authority. Independently verify the evidence and obtain new permissions for any dependent step in the receiving project.
 
-Use a new, empty directory for an offline import. If the process stops during a multi-file import, some selected files may remain in the destination. Keep delivery blocked, inspect the destination, and retry from the original bundle in a different empty directory.
+Use a new, empty directory for an offline import. If import stops partway through, keep delivery blocked and inspect the destination. From that same project, run `python3 -m genesis_core recover DIR` with the original checked bundle. Recovery requires a valid journal and preserves conflicting files and cards. If recovery is blocked, inspect the conflict before retrying in a different empty project. See [import recovery](docs/import-recovery.md).
 
-Add `--json` as the final option to any command for a single JSON object. Cards carry a `schema` version and errors provide an `error` string. `status` without an ID lists jobs. `status JOB` and `resume JOB` read a specific record. A missing or invalid record blocks the dependent step. `checkpoint` requires the revision you read. It preserves omitted text fields and accepts empty strings to clear them. Supplying evidence replaces the evidence list with the selected project-relative paths. A current hash confirms a byte match. Verification of source, job, contract and authority belongs to the application.
+Add `--json` as the final option to any command for a single JSON object. Cards carry a `schema` version and errors provide an `error` string. `status` without an ID lists jobs. `status JOB` and `resume JOB` read a specific record. Use `status --summary` to list IDs, revisions, goals and evidence counts without checking files. Each JSON entry has `evidence_checked: false`. Use `status JOB` or `resume JOB` to check evidence. A missing or invalid record blocks the dependent step. `checkpoint` requires the revision you read. It preserves omitted text fields and accepts empty strings to clear them. Supplying evidence replaces the evidence list with the selected project-relative paths. A current hash confirms a byte match. Verification of source, job, contract and authority belongs to the application.
 
 The [sample offer application](examples/offer/README.md) shows how a trusted host validates current inputs, reconciles an interruption and authorizes a local delivery.
 
@@ -71,14 +71,24 @@ The agents' project mechanisms handle automatic discovery. You can also explicit
 
 ## Test
 
-From the package root, run the unit and CLI tests.
+Run these checks from the root of a source checkout. The source distribution also includes the packaging script. Start with the unit and CLI tests.
 
 ```sh
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v
 ```
 
-From a lab checkout with `uv` available locally, verify the wheel and the rebuilt source distribution in two disposable Python environments.
+The Offer tests skip by default. To check Core alone, use a local uv matching the build backend (tested with 0.12.19) and Python 3.11.4+ with tar extraction filters. This offline check compares the direct wheel with a rebuild from the source distribution and checks the MIT license, installed CLI and bundled skills in a temporary project.
 
 ```sh
-PYTHONDONTWRITEBYTECODE=1 python3 ../orkestrator/genesis-011/pack/check_package.py
+python3 -Bu scripts/check_package.py
 ```
+
+For the full Linux Offer suite, put the four trusted checkouts `genesis-cortex`, `genesis-senses`, `genesis-hands` and `genesis-guardian` beside Core. Use an absolute Python path with python-docx and ReportLab available and no GENESIS packages installed. The suite also needs Poppler tools in `/usr/bin` and DejaVu Sans regular and bold in `/usr/share/fonts/truetype/dejavu`.
+
+```sh
+GENESIS_OFFER_PYTHON=/absolute/path/to/python3 python3 -Bu scripts/check_package.py --offer
+```
+
+This runs the Offer tests and example from the Core source distribution against five local wheels installed offline with `uv pip install --no-index --no-deps` in separate temporary virtual environments. It checks every console launcher. The document Python loads each installed site-packages directory separately so the missing-module test can exclude Guardian. It rejects skips, failures and fewer than 41 cases. Save both output streams for test names, tool versions, Git revisions and working tree status when available, and artifact hashes. A dirty checkout includes local changes. The temporary environments are removed on exit.
+
+[CI](.github/workflows/check.yml) runs standalone Core checks and separate source and installed Offer jobs. The four sibling revisions are pinned to existing commits. Local uncommitted changes in those repositories are unavailable to CI. Update the pins after publishing and validating the coordinated revisions. CI provisions tools before the offline build.

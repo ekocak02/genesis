@@ -46,6 +46,24 @@ class CoreRegressionTests(unittest.TestCase):
             self.assertIsInstance(payload["error"], str)
         return payload
 
+    def test_summary_skips_hashing_only_for_explicit_list(self):
+        self.assertEqual(self.command("status", "--summary")["jobs"], [])
+        self.make_package()
+        (self.source / "extra.txt").unlink()
+        summary = self.command("status", "--summary")
+        self.assertEqual(summary["jobs"], [
+            dict(id="A", revision=2, goal="Draft", evidence_count=2, evidence_checked=False)
+        ])
+        self.command("status", "A", "--summary", succeeds=False)
+        self.command("resume", "A", "--summary", succeeds=False)
+        for card in (self.command("status")["jobs"][0], self.command("resume", "A")):
+            self.assertEqual([item["state"] for item in card["evidence"]], ["current", "missing"])
+
+        from genesis_core.__main__ import _parser, _run
+        with patch("genesis_core.__main__.Path.cwd", return_value=self.source), \
+             patch("genesis_core.store.file_digest", side_effect=AssertionError("unexpected hash")):
+            self.assertEqual(_run(_parser().parse_args(["status", "--summary"]))["jobs"], summary["jobs"])
+
     def make_package(self):
         (self.source / "docs").mkdir()
         (self.source / "docs" / "note.txt").write_text("hello", encoding="utf-8")

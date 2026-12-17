@@ -50,7 +50,9 @@ def _parser():
         checkpoint.add_argument("--" + field, action=Once)
     checkpoint.add_argument("--evidence", action="append", metavar="PATH")
 
-    command("status", "Read a job or list jobs.").add_argument("id", nargs="?")
+    status = command("status", "Read a job or list jobs.")
+    status.add_argument("id", nargs="?")
+    status.add_argument("--summary", action="store_true", help="List jobs without checking evidence.")
     command("resume", "Read a job and check its evidence.").add_argument("id")
 
     export = command("export", "Create a package with explicitly selected files.")
@@ -58,6 +60,8 @@ def _parser():
     export.add_argument("--to", required=True, metavar="DIR", action=Once)
     export.add_argument("--include", required=True, action="append", metavar="PATH")
     command("import", "Import a new job from a checked package.").add_argument("directory", metavar="DIR")
+
+    command("recover", "Finish an interrupted import from the same package.").add_argument("directory", metavar="DIR")
 
     command("doctor", "Inspect GENESIS and available modules.")
     command("modules", "List the optional modules.")
@@ -88,8 +92,18 @@ def _run(args):
         return store.present(store.checkpoint(args.id, args.expect, fields, args.evidence))
     if command == "export":
         return store.present(export_job(store, args.id, args.to, args.include))
-    if command == "import":
-        return store.present(import_job(store, args.directory))
+    if command in {"import", "recover"}:
+        return store.present(import_job(store, args.directory, recover=command == "recover"))
+
+    if command == "status" and args.summary:
+        if args.id is not None:
+            raise ValueError("--summary is only available when listing jobs")
+        jobs = [
+            {"id": card["id"], "revision": card["revision"], "goal": card["goal"],
+             "evidence_count": len(card["evidence"]), "evidence_checked": False}
+            for card in store.cards()
+        ]
+        return {"jobs": jobs, "authority": "none"}
 
     cards = [store.present(card) for card in store.cards(args.id)]
     if args.id is not None:
@@ -116,6 +130,11 @@ def _human(result):
         _print_text(json.dumps(result, ensure_ascii=False, indent=2))
         return
     print(f"{result['id']} (revision {result['revision']})")
+    if result.get("evidence_checked") is False:
+        _print_text(f"Goal: {result['goal']}")
+        print(f"Evidence: {result['evidence_count']} (not checked)")
+        print("Authority: none")
+        return
     for name in ("goal", "last", "blocker", "next", "reference"):
         _print_text(f"{name.capitalize()}: {result[name]}")
     for evidence in result["evidence"]:

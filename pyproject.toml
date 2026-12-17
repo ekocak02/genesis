@@ -7,6 +7,8 @@ name = "genesis-core"
 version = "0.1.1"
 description = "Portable, project-local checkpoints and handoffs for agents"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = []
 
@@ -15,5 +17,5 @@ genesis = "genesis_core.__main__:main"
 
 [tool.uv.build-backend]
 module-root = ""
-source-include = ["examples/**", "tests/**"]
+source-include = ["examples/**", "tests/**", "scripts/**", "docs/**"]
 source-exclude = [".genesis/**", ".agents/**", ".claude/**"]

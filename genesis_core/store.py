@@ -176,7 +176,7 @@ class Store:
             raise ValueError("Invalid state database schema")
 
     @contextmanager
-    def transaction(self, on_rollback=None):
+    def transaction(self, on_rollback=None, *, on_commit=None):
         with _writer_lock(self.root):
             existed = self._database_exists()
             created_folder = False
@@ -213,6 +213,9 @@ class Store:
                             if error.errno != errno.ENOTEMPTY:
                                 raise
                 raise
+            # Keep cleanup serialized, but never roll back a committed operation.
+            if on_commit is not None:
+                on_commit()
 
     def _read_rows(self, identifier, mode="ro"):
         with closing(self._connect(mode)) as connection:

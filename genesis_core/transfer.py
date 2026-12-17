@@ -1,11 +1,14 @@
 """Export and import explicit, checksummed file selections."""
 
 from contextlib import contextmanager
+import errno
 import hashlib
 import hmac
 import os
 from pathlib import Path
+import re
 import secrets
+import stat
 import shutil
 import tempfile
 
@@ -122,30 +125,157 @@ def _preflight(root, selected):
         raise ValueError(f"Import destination already exists: {'/'.join(path)}")
 
 
+def _identity(details):
+    return [details.st_dev, details.st_ino, details.st_mtime_ns, details.st_mode]
+
+
+class _ImportJournal:
+    """One trusted workspace record per unfinished job. Entries follow manifest order."""
+
+    def __init__(self, store, card, selected):
+        self.folder = store.folder
+        self.name = "import-" + card["id"] + ".json"
+        files = [{"path": "/".join(path), "sha256": value} for path, value in selected.items()]
+        self.manifest = _fingerprint({"schema": SCHEMA, "job": card, "files": files})
+        self.store = store
+        self.done = []
+        self.pending = None
+        self.created = False
+        self.rollback_files = []
+
+    def _data(self):
+        data = dict(version=1, workspace=_identity(self.store.root.stat())[:2],
+                    database=_identity(self.store.database.stat())[:2], manifest=self.manifest,
+                    done=self.done, pending=self.pending)
+        return write_json({**data, "checksum": _fingerprint(data)}).encode()
+
+    def create(self):
+        with directory(self.folder) as parent, _new_file(parent, self.name) as output:
+            self.created = True
+            output.write(self._data())
+            output.flush()
+            os.fsync(output.fileno())
+
+    def save(self):
+        with directory(self.folder) as parent:
+            temp = ".import-" + secrets.token_hex(16)
+            with _new_file(parent, temp) as output:
+                try:
+                    output.write(self._data())
+                    output.flush()
+                    os.fsync(output.fileno())
+                    os.replace(temp, self.name, src_dir_fd=parent, dst_dir_fd=parent)
+                except BaseException:
+                    os.unlink(temp, dir_fd=parent)
+                    raise
+
+    def close(self):
+        (self.folder / self.name).unlink()
+
+    def load(self, count):
+        with regular_file(self.folder, (self.name,)) as stream:
+            raw = stream.read()
+        record = read_json(raw.decode())
+        if not isinstance(record, dict):
+            raise ValueError("Invalid import journal")
+        self.done = record.get("done")
+        self.pending = record.get("pending")
+        if (not isinstance(self.done, list) or len(self.done) > count
+                or raw != self._data()):
+            raise ValueError("Invalid import journal or different package")
+        if self.pending is not None:
+            if (len(self.done) >= count or not isinstance(self.pending, dict)
+                    or not re.fullmatch(r"\.genesis-import-[a-f0-9]{32}", str(self.pending.get("name")))
+                    or set(self.pending) != {"name", "identity", "ctime_ns"}):
+                raise ValueError("Invalid pending file")
+
+    def complete(self, details):
+        self.done.append([*_identity(details), details.st_ctime_ns])
+        self.pending = None
+        self.save()
+
+    def check(self, root, selected):
+        for (path, expected), identity in zip(selected.items(), self.done):
+            with regular_file(root, path) as stream:
+                details = os.fstat(stream.fileno())
+                if [*_identity(details), details.st_ctime_ns] != identity or digest(stream) != expected:
+                    raise ValueError("Previously imported file changed")
+
+    def finish_pending(self, root, path, expected):
+        # link() may have succeeded just before the process died. Both names
+        # must then point to the recorded inode. Never adopt a matching copy.
+        temporary = self.pending["name"]
+        identity = self.pending["identity"]
+        with directory(root, path[:-1]) as parent:
+            def inspect(name):
+                try:
+                    return os.stat(name, dir_fd=parent, follow_symlinks=False)
+                except FileNotFoundError:
+                    return None
+
+            stage, target = inspect(temporary), inspect(path[-1])
+            # A link created and then removed changes the remaining stage's ctime.
+            if stage and not target and stage.st_ctime_ns != self.pending["ctime_ns"]:
+                raise ValueError("Pending import link changed")
+            names = [entry for entry in (stage, target) if entry is not None]
+            if not names or any(not stat.S_ISREG(entry.st_mode) or _identity(entry) != identity
+                                or entry.st_nlink != len(names) for entry in names):
+                raise ValueError("Pending import file changed")
+            name = temporary if stage else path[-1]
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+            with os.fdopen(fd, "rb") as stream:
+                if _identity(os.fstat(fd)) != identity or digest(stream) != expected:
+                    raise ValueError("Pending import contents changed")
+                if not target:
+                    os.link(temporary, path[-1], src_dir_fd=parent, dst_dir_fd=parent, follow_symlinks=False)
+                if stage:
+                    os.unlink(temporary, dir_fd=parent)
+                self.complete(os.fstat(fd))
+
+
 def _publish(root, path, snapshot, folders, published):
     with directory(root, path[:-1], create=folders) as parent:
         temporary = ".genesis-import-" + secrets.token_hex(16)
         with _new_file(parent, temporary) as output:
+            keep_stage = False
             try:
                 with snapshot.open("rb") as source:
                     shutil.copyfileobj(source, output)
                 output.flush()
                 os.fsync(output.fileno())
                 details = os.fstat(output.fileno())
+                published.pending = {"name": temporary, "identity": _identity(details),
+                                     "ctime_ns": details.st_ctime_ns}
+                published.save()
+                # On a failed recovery link the recorded stage is needed by the next retry.
+                keep_stage = not published.created
                 os.link(temporary, path[-1], src_dir_fd=parent, dst_dir_fd=parent, follow_symlinks=False)
-                published.append((path, details))
+                keep_stage = False
             finally:
-                os.unlink(temporary, dir_fd=parent)
+                if not keep_stage:
+                    os.unlink(temporary, dir_fd=parent)
+            linked = os.fstat(output.fileno())
+            published.rollback_files.append((path, linked))
+            published.complete(linked)
 
 
 def _undo(root, entries, remove):
     for path, details in reversed(entries):
         with directory(root, path[:-1]) as parent:
-            if _same_entry(parent, path[-1], details):
+            if not _same_entry(parent, path[-1], details):
+                continue
+            if stat.S_ISREG(details.st_mode):
+                current = os.stat(path[-1], dir_fd=parent, follow_symlinks=False)
+                if current.st_ctime_ns != details.st_ctime_ns or _identity(current) != _identity(details):
+                    continue
+            try:
                 remove(path[-1], dir_fd=parent)
+            except OSError as error:
+                if error.errno != errno.ENOTEMPTY:
+                    raise
 
 
-def import_job(store, source):
+def import_job(store, source, *, recover=False):
     package_root, package_path = transfer_path(source)
     with tempfile.TemporaryDirectory(prefix="genesis-import-") as scratch:
         snapshots = {}
@@ -162,15 +292,41 @@ def import_job(store, source):
                     snapshots[path] = snapshot
 
         with directory(store.root) as target:
-            _preflight(target, selected)
-            folders, published = [], []
+            journal = _ImportJournal(store, card, selected)
+            paths = list(selected)
+            folders = []
 
             def undo_import():
-                _undo(target, published, os.unlink)
-                _undo(target, folders, os.rmdir)
+                if journal.created:
+                    _undo(target, journal.rollback_files, os.unlink)
+                    _undo(target, folders, os.rmdir)
+                    journal.close()
 
-            with store.transaction(on_rollback=undo_import) as connection:
-                store.insert(connection, card)
-                for path, snapshot in snapshots.items():
-                    _publish(target, path, snapshot, folders, published)
+            if recover and not store._database_exists():
+                raise ValueError("Missing import database")
+            with store.transaction(on_rollback=undo_import, on_commit=journal.close) as connection:
+                if recover:
+                    journal.load(len(paths))
+                    journal.check(target, selected)
+                    existing = connection.execute(
+                        "SELECT revision, card FROM jobs WHERE id = ?", (card["id"],)
+                    ).fetchone()
+                    if existing is not None:
+                        # The previous writer may have committed before journal cleanup.
+                        if len(journal.done) != len(paths) or existing != (card["revision"], write_json(card)):
+                            raise ValueError("Import conflicts with an existing job")
+                        return card
+                    store.insert(connection, card)
+                    first_new = len(journal.done) + int(journal.pending is not None)
+                    _preflight(target, paths[first_new:])
+                    if journal.pending is not None:
+                        path = paths[len(journal.done)]
+                        journal.finish_pending(target, path, selected[path])
+                else:
+                    store.insert(connection, card)
+                    _preflight(target, selected)
+                    journal.create()
+                for path in paths[len(journal.done):]:
+                    _publish(target, path, snapshots[path], folders, journal)
+                journal.check(target, selected)
     return card

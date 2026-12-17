@@ -15,9 +15,13 @@ MODULES = ["cortex", "senses", "hands", "guardian"]
 FILES = {"teklif.pdf", "teklif.docx"}
 
 
+def fingerprint(path):
+    info = path.stat()
+    return info.st_ino, info.st_ctime_ns, hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 def snapshot(folder):
-    return {p.name: (p.stat().st_ino, p.stat().st_ctime_ns, hashlib.sha256(p.read_bytes()).hexdigest())
-            for p in folder.iterdir()}
+    return {p.name: fingerprint(p) for p in folder.iterdir()}
 
 
 @unittest.skipUnless(PYTHON, "set GENESIS_OFFER_PYTHON to a Python with HANDS document dependencies")
@@ -66,7 +70,7 @@ class Offer(unittest.TestCase):
     def restart(self, point):
         self.pause(point)
         original = snapshot(self.candidate)
-        before = self.check_receiver() if point == "delivery" else None
+        before = self.check_receiver() if point in ("delivery", "receipt") else None
         if before is None:
             self.assertFalse(self.receiver.exists())
         result = self.call("resume", "valid")
@@ -90,6 +94,144 @@ class Offer(unittest.TestCase):
 
     def test_after_delivery(self):
         self.restart("delivery")
+
+    def test_existing_receipt(self):
+        self.pause("delivery")
+        receipt = self.root / "delivery.receipt"
+        receipt.write_bytes((self.root / "delivery.intent").read_bytes())
+        before = self.check_receiver(), fingerprint(receipt)
+        card = self.call("resume", "valid", "--json", core=True)
+        for _ in range(2):
+            result = self.call("resume", "valid")
+            self.assertEqual((result["state"], result["deliveries"]), ("delivered", 1))
+            self.assertEqual((self.check_receiver(), fingerprint(receipt)), before)
+            current = self.call("resume", "valid", "--json", core=True)
+            self.assertEqual(current["revision"], card["revision"] + 1)
+            proof = {item["path"]: item["sha256"] for item in current["evidence"]}
+            self.assertEqual(proof[receipt.name], hashlib.sha256(receipt.read_bytes()).hexdigest())
+
+    def test_stale_pending(self):
+        self.pause("delivery")
+        pending = self.root / "host.pending"
+        pending.write_bytes(b"{")
+        before = self.check_receiver()
+        self.assertEqual(self.call("resume", "valid")["deliveries"], 1)
+        self.assertEqual(self.check_receiver(), before)
+        self.assertEqual(pending.read_bytes(), b"{")
+
+    def test_after_receipt(self):
+        self.restart("receipt")
+
+    def test_after_final_checkpoint(self):
+        self.pause("checkpoint", "--transport", "padding")
+        journal = self.root / "host.json"
+        old = json.loads(journal.read_bytes())
+        card = self.call("resume", "valid", "--json", core=True)
+        self.assertEqual(old["deliveries"], 0)
+        self.assertEqual(card["revision"], old["card"]["revision"] + 1)
+        before = self.check_receiver(), fingerprint(self.root / "delivery.receipt"), snapshot(self.candidate)
+        for _ in range(2):
+            result = self.call("resume", "valid")
+            self.assertEqual((result["state"], result["deliveries"], result["writes"]), ("delivered", 1, 1))
+            self.assertEqual(self.call("resume", "valid", "--json", core=True), card)
+            self.assertEqual((self.check_receiver(), fingerprint(self.root / "delivery.receipt"),
+                              snapshot(self.candidate)), before)
+            current = json.loads(journal.read_bytes())
+            self.assertEqual(current["deliveries"], 1)
+            self.assertEqual(current["card"], {k: card[k] for k in old["card"]})
+            self.assertEqual(current["proof"], {v["path"]: v["sha256"] for v in card["evidence"]})
+
+    def check_final_block(self, reason):
+        before = snapshot(self.receiver), fingerprint(self.root / "host.json")
+        card = self.call("resume", "valid", "--json", core=True)
+        result = self.call("resume", "valid", code=1)
+        self.assertEqual((result["reason"], result["deliveries"]), (reason, 0))
+        self.assertEqual((snapshot(self.receiver), fingerprint(self.root / "host.json")), before)
+        self.assertEqual(self.call("resume", "valid", "--json", core=True), card)
+
+    def alternate_checkpoint(self, *, wrong_reference=False):
+        self.pause("receipt")
+        old = json.loads((self.root / "host.json").read_bytes())
+        paths = set(old["proof"]) | {"delivery.receipt"}
+        options = []
+        if wrong_reference:
+            options += ["--reference", "other-operation"]
+        else:
+            paths.remove("hands.json")
+        for path in sorted(paths):
+            options += ["--evidence", path]
+        self.call("checkpoint", "valid", "--expect", str(old["card"]["revision"]),
+                  "--last", "Recipient files matched the local manifest",
+                  "--next", "Inspect recipient. Do not resend.", *options, "--json", core=True)
+        self.check_final_block("card mismatch")
+
+    def test_final_checkpoint_changed_reference(self):
+        self.alternate_checkpoint(wrong_reference=True)
+
+    def test_final_checkpoint_missing_proof(self):
+        self.alternate_checkpoint()
+
+    def test_final_checkpoint_extra_revision(self):
+        self.pause("checkpoint")
+        card = self.call("resume", "valid", "--json", core=True)
+        self.call("checkpoint", "valid", "--expect", str(card["revision"]), "--last", card["last"],
+                  "--json", core=True)
+        self.check_final_block("card mismatch")
+
+    def test_final_checkpoint_changed_recipient(self):
+        self.pause("checkpoint")
+        (self.receiver / "teklif.pdf").write_bytes(b"other")
+        self.check_final_block("delivery uncertain")
+
+    def test_abandoned_dispatch_update(self):
+        self.pause("pending")
+        pending, = self.root.glob("host.*.pending")
+        self.assertIsNone(json.loads((self.root / "host.json").read_bytes())["dispatch"])
+        self.assertTrue(json.loads(pending.read_bytes())["dispatch"])
+        self.assertFalse((self.root / "delivery.intent").exists())
+        self.assertFalse(self.receiver.exists())
+        self.assertEqual(self.call("resume", "valid")["deliveries"], 1)
+        self.check_receiver()
+
+    def check_unpublished(self, point):
+        self.pause(point)
+        for _ in range(2):
+            self.assertEqual(self.block("delivery uncertain")["deliveries"], 0)
+            self.assertEqual((self.root / "delivery.intent").exists(), point == "intent")
+            self.assertFalse((self.root / "delivery.receipt").exists())
+
+    def test_after_dispatch(self):
+        self.check_unpublished("dispatch")
+
+    def test_after_intent(self):
+        self.check_unpublished("intent")
+
+    def test_conflicting_receipt(self):
+        self.pause("receipt")
+        receipt = self.root / "delivery.receipt"
+        intent = json.loads(receipt.read_bytes())
+        report = json.loads((self.root / "verification-1.json").read_bytes())["report"]
+        self.assertEqual(intent["destination"], "recipient")
+        for name in ("run_id", "binding", "contract_hash"):
+            self.assertEqual(intent[name], report[name])
+        intent["run_id"] = "another-run"
+        wrong = json.dumps(intent, sort_keys=True, separators=(",", ":")).encode()
+        receipt.write_bytes(wrong)
+        before = self.check_receiver()
+        card = self.call("resume", "valid", "--json", core=True)
+        result = self.call("resume", "valid", code=1)
+        self.assertEqual((result["reason"], result["deliveries"]), ("delivery uncertain", 0))
+        self.assertEqual(self.check_receiver(), before)
+        self.assertEqual(receipt.read_bytes(), wrong)
+        self.assertEqual(self.call("resume", "valid", "--json", core=True), card)
+
+    def test_receipt_with_changed_recipient(self):
+        self.pause("receipt")
+        (self.receiver / "teklif.pdf").write_bytes(b"changed")
+        before = snapshot(self.receiver)
+        result = self.call("resume", "valid", code=1)
+        self.assertEqual((result["reason"], result["deliveries"]), ("delivery uncertain", 0))
+        self.assertEqual(snapshot(self.receiver), before)
 
     def test_no_replay_on_ambiguous_delivery(self):
         self.pause("delivery")
