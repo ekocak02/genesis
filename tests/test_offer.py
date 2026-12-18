@@ -1,4 +1,4 @@
-"""Opt-in Linux acceptance tests using the real sibling packages, never mocks."""
+"""Opt-in Linux acceptance tests using the real sibling packages and version metadata fixtures."""
 import hashlib
 import json
 import os
@@ -35,8 +35,14 @@ class Offer(unittest.TestCase):
         self.receiver = self.root / "recipient"
         self.candidate = self.root / "candidate"
 
-    def call(self, *args, code=0, omit=None, core=False):
+    def call(self, *args, code=0, omit=None, core=False, hands_version=None):
         roots = [CORE] + [CORE.parent / ("genesis-" + n) for n in MODULES if n != omit]
+        if hands_version is not None:
+            metadata_root = self.home / ("hands-" + hands_version)
+            info = metadata_root / f"genesis_hands-{hands_version}.dist-info"
+            info.mkdir(parents=True, exist_ok=True)
+            (info / "METADATA").write_text(f"Name: genesis-hands\nVersion: {hands_version}\n")
+            roots.insert(0, metadata_root)
         env = dict(HOME=str(self.home), TMPDIR=str(self.home), PATH=os.defpath,
                    PYTHONPATH=os.pathsep.join(map(str, roots)), PYTHONNOUSERSITE="1",
                    PYTHONDONTWRITEBYTECODE="1")
@@ -266,6 +272,20 @@ class Offer(unittest.TestCase):
         self.block("module unavailable", omit="guardian")
         self.block("wrong job", job="low")
         self.assertEqual(self.call("resume", "valid")["state"], "delivered")
+
+    def test_unsupported_hands_version(self):
+        result = self.call("init", "valid", code=1, hands_version="0.1.2")
+        self.assertEqual(result["reason"], "module version mismatch")
+        self.assertFalse((self.root / "grant.json").exists())
+
+    def test_grant_binds_exact_supported_hands_version(self):
+        result = self.call("init", "valid", hands_version="0.1.0")
+        self.assertEqual(result["versions"]["hands"], "0.1.0")
+        grant = json.loads((self.root / "grant.json").read_bytes())
+        self.assertEqual(grant["versions"], result["versions"])
+        self.block("permission missing or stale", hands_version="0.1.1")
+        self.assertEqual(self.call("resume", "valid", hands_version="0.1.0")["state"], "delivered")
+        self.check_receiver()
 
     def test_output(self):
         self.pause()

@@ -14,7 +14,7 @@ DATA = "quote-data.json"
 PDF, WORD = "teklif.pdf", "teklif.docx"
 TARGETS = (PDF, WORD)
 RULES = ("margin", "documents", "transport")
-VERSIONS = {"senses": "0.3.0", "cortex": "0.2.0", "hands": "0.1.0", "guardian": "0.1.0"}
+VERSIONS = {"senses": "0.3.0", "cortex": "0.2.0", "hands": "0.1.1", "guardian": "0.1.0"}
 
 
 class Stop(Exception):
@@ -56,7 +56,8 @@ def dependencies():
         hands = tomllib.loads(config.read_text())["project"]["version"]
     versions = dict(cortex=genesis_cortex.__version__, guardian=genesis_guardian.__version__,
                     hands=hands, senses=genesis_senses.__version__)
-    require(versions == VERSIONS, "module version mismatch", "Restore the documented packages.")
+    require(versions in (VERSIONS, VERSIONS | {"hands": "0.1.0"}),
+            "module version mismatch", "Restore the documented packages.")
     return versions | {"python-docx": docx.__version__, "reportlab": reportlab.Version}
 
 
