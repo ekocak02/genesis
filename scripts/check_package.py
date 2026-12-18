@@ -90,12 +90,15 @@ def check_core(tmp):
     rebuilt = build(unpacked, tmp / "rebuilt")
     if rebuilt.read_bytes() != direct.read_bytes():
         raise SystemExit("sdist rebuild differs from direct wheel")
-    if not (unpacked / "scripts/check_package.py").is_file():
-        raise SystemExit("Packaging check missing from sdist")
+    for name in ("check_package.py", "check_offer.py"):
+        if not (unpacked / "scripts" / name).is_file():
+            raise SystemExit(f"Missing from sdist: scripts/{name}")
     root = install(tmp, "genesis-core", direct)
     shutil.copytree(unpacked / "examples/offer", root / "examples/offer")
     (root / "tests").mkdir()
     shutil.copy(unpacked / "tests/test_offer.py", root / "tests")
+    (root / "scripts").mkdir()
+    shutil.copy(unpacked / "scripts/check_offer.py", root / "scripts")
     cli = [tmp / "genesis-core/bin/genesis"]
     subprocess.run([*cli, "--version"], check=True)
     subprocess.run([*cli, "skills", "--target", "both"], check=True)
@@ -130,14 +133,8 @@ print(sys.version, 'python-docx', docx.__version__, 'ReportLab', reportlab.Versi
         report(path)
         if shutil.which("fc-query"):
             subprocess.run(["fc-query", "--format=fontversion=%{fontversion}\\n", path], check=True)
-    subprocess.run([python, "-I", "-B", "-c", """
-import unittest
-suite = unittest.defaultTestLoader.discover("tests", "test_offer.py")
-result = unittest.TextTestRunner(verbosity=2).run(suite)
-print(f"tests={result.testsRun} skips={len(result.skipped)}")
-if not result.wasSuccessful() or result.skipped or result.testsRun < 41:
-    raise SystemExit("Offer requires the full suite with zero skips")
-"""], check=True, cwd=root, env=dict(os.environ, GENESIS_OFFER_PYTHON=python))
+    subprocess.run([python, "-I", "-B", root / "scripts/check_offer.py"], check=True,
+                   cwd=root, env=dict(os.environ, GENESIS_OFFER_PYTHON=python))
 
 
 if __name__ == "__main__":

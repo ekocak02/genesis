@@ -20,6 +20,16 @@ For example, open or resume a Core job, consult Cortex for a prior decision and 
 
 Nexus, Pulse and Evolution require Python 3.12 or newer. Use an environment that satisfies the selected modules' requirements. Module discovery checks local package metadata and does not exercise the modules' capabilities.
 
+## Smoke check for all eight packages
+
+With eight trusted sibling Git checkouts on Linux, Python 3.12+ and uv 0.12.19, run this from Core.
+
+```sh
+python3 -IB scripts/check_profile.py > ../discovery.json
+```
+
+The eight packages install together offline in a disposable environment. The [manifest](docs/profiles.md) records their revisions, artifact hashes, environment and required test names. This command checks discovery and CLI behavior. Separate synthetic checks cover Offer, Pulse with Nexus, HANDS document generation, Guardian with HANDS, and Evolution. A single job spanning all eight packages remains unverified.
+
 ## Run locally
 
 Use Python 3.11 or newer. The runtime uses only the Python standard library. Project files use POSIX directory operations and this release has been exercised on Linux. From a source checkout, run `python3 -m genesis_core` from the package root. To use the source in another project, make the checkout available on `PYTHONPATH`, or use an environment containing the local package. Once installed in that environment, `genesis` and `python -m genesis_core` accept the same arguments. Run commands from the project where the job belongs. Job data lives in `.genesis/state.db` in that project.
@@ -109,6 +119,6 @@ For the full Linux Offer suite, put the four trusted checkouts `genesis-cortex`,
 GENESIS_OFFER_PYTHON=/absolute/path/to/python3 python3 -Bu scripts/check_package.py --offer
 ```
 
-This runs the Offer tests and example from the Core source distribution against five local wheels installed offline with `uv pip install --no-index --no-deps` in separate temporary virtual environments. It checks every console launcher. The document Python loads each installed site-packages directory separately so the missing-module test can exclude Guardian. It rejects skips, failures and fewer than 41 cases. Save both output streams for test names, tool versions, Git revisions and working tree status when available, and artifact hashes. A dirty checkout includes local changes. The temporary environments are removed on exit.
+This runs the Offer tests and example from the Core source distribution against five local wheels installed offline with `uv pip install --no-index --no-deps` in separate temporary virtual environments. It checks every console launcher. The document Python loads each installed site-packages directory separately so the missing-module test can exclude Guardian. Both source and installed gates require exactly the same 43 named Offer cases to pass once each with zero skips. Save both output streams for test names, tool versions, Git revisions and working tree status when available, and artifact hashes. A dirty checkout includes local changes. The temporary environments are removed on exit.
 
 [CI](.github/workflows/check.yml) runs standalone Core checks and separate source and installed Offer jobs. The four sibling revisions are pinned to existing commits. Local uncommitted changes in those repositories are unavailable to CI. Update the pins after publishing and validating the coordinated revisions. CI provisions tools before the offline build.

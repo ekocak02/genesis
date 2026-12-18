@@ -47,7 +47,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: ekocak02/genesis-hands
-          ref: 9fc2942c4f058356bf8b363f9185dea7e5ed2444
+          ref: c2301fc673d6033849432f5af6a96aaff0f0a760
           path: genesis-hands
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -67,14 +67,7 @@ jobs:
           echo "GENESIS_OFFER_PYTHON=$(command -v python)" >> "$GITHUB_ENV"
       - if: matrix.profile == 'source'
         working-directory: genesis-core
-        run: |
-          python -B - <<'PY'
-          import unittest
-          suite = unittest.defaultTestLoader.discover("tests", "test_offer.py")
-          result = unittest.TextTestRunner(verbosity=2).run(suite)
-          if not result.wasSuccessful() or result.skipped or result.testsRun < 41:
-              raise SystemExit("Offer requires the full suite with zero skips")
-          PY
+        run: python -IB scripts/check_offer.py
       - if: matrix.profile == 'installed'
         working-directory: genesis-core
         run: python -Bu scripts/check_package.py --offer
