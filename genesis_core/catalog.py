@@ -12,7 +12,9 @@ import sys
 from . import __version__
 
 _TARGETS = {"agy": ".agents", "claude": ".claude"}
-_REFERENCES = ("cortex.md", "senses.md", "hands.md", "guardian.md")
+_REFERENCES = (
+    "cortex.md", "senses.md", "hands.md", "guardian.md", "nexus.md", "pulse.md", "evolution.md",
+)
 _LOCAL_SKILLS = os.name == "posix" and hasattr(os, "O_NOFOLLOW")
 
 
@@ -26,6 +28,8 @@ class Module:
     required_authority: str
     effect: str
     capabilities: tuple[str, ...]
+    minimum_python: tuple[int, int] = (3, 11)
+    additional_compatible_versions: tuple[str, ...] = ()
 
 
 _MODULES = (
@@ -42,10 +46,11 @@ _MODULES = (
         ("file_observation", "office_extraction", "pdf_extraction", "browser_observation"),
     ),
     Module(
-        "hands", "0.1.0", "Preview, apply and reconcile authorized actions.", "Approved plan and stable operation key",
+        "hands", "0.1.1", "Preview, apply and reconcile authorized actions.", "Approved plan and stable operation key",
         "Verified effect, state or recovery receipt", "Trusted application authorizes the exact plan and host configuration.",
         "Action execution and effect reconciliation are unavailable.",
         ("local_actions", "offer_pdf_generation", "offer_docx_generation"),
+        additional_compatible_versions=("0.1.0",),
     ),
     Module(
         "guardian", "0.1.0", "Check a fixed contract against trusted evidence.", "Fixed contract, current sources and candidate output",
@@ -53,6 +58,33 @@ _MODULES = (
         "Application binds verifier and policy and checks delivery authorization separately.",
         "Independent contract verification and dependent delivery are unavailable.",
         ("contract_verification", "local_delivery"),
+    ),
+    Module(
+        "nexus", "0.1.0", "Coordinate task revisions, assignments, reviews and recovery through a local ledger.",
+        "Host-approved task, verified participant capability and current revision",
+        "Assignment ticket, review state or recorded effect receipt",
+        "Trusted host owns the ledger, verifies participants, assigns work, accepts reviews and reconciles effects.",
+        "Task coordination, review tracking and effect reconciliation records are unavailable.",
+        ("task_coordination", "revision_review", "lease_recovery", "effect_receipts"),
+        minimum_python=(3, 12),
+    ),
+    Module(
+        "pulse", "0.1.0", "Evaluate local events and deadlines against host-approved policy and source evidence.",
+        "Project event, current policy, clock and required verified source view",
+        "Recorded decision or simulation result and next check time",
+        "Trusted host verifies event evidence, controls policy and authorizes any assignment, dispatch or retry.",
+        "Event and deadline evaluation and request tracking are unavailable.",
+        ("event_evaluation", "deadline_evaluation", "request_tracking"),
+        minimum_python=(3, 12),
+    ),
+    Module(
+        "evolution", "0.1.0", "Compare recorded experiments and preserve evidence-based lessons in a project ledger.",
+        "Project, fixed plan SHA-256, scored baseline and candidate observations",
+        "Comparative verdict, metric deltas, evidence gaps and adoption limits",
+        "Trusted host supplies approved plan and scorer version, designates the ledger and authorizes subsequent actions.",
+        "Experiment comparison and recording versioned lessons are unavailable.",
+        ("experiment_comparison", "lesson_ledger"),
+        minimum_python=(3, 12),
     ),
 )
 _CAPABILITY_REQUIREMENTS = {
@@ -74,14 +106,14 @@ def _distributions(name):
     return list(metadata.distributions(name=name))
 
 
-def _module_status(name, expected_version, candidates):
+def _module_status(name, module, candidates):
     if len(candidates) > 1:
         return "ambiguous", None
     if not candidates:
         return "missing", None
     distribution = candidates[0]
     version = distribution.version
-    if version != expected_version:
+    if version not in (module.version, *module.additional_compatible_versions) or sys.version_info < module.minimum_python:
         return "incompatible", version
     init_file = Path(distribution.locate_file(f"{name.replace('-', '_')}/__init__.py"))
     return ("compatible" if init_file.is_file() else "missing_files"), version
@@ -128,7 +160,7 @@ def modules():
     for module in _MODULES:
         command = f"genesis-{module.name}"
         candidates = _distributions(command)
-        status, version = _module_status(command, module.version, candidates)
+        status, version = _module_status(command, module, candidates)
         path = _command(command)
         cli_status = _launcher_status(path, candidates, command, command.replace("-", "_"))
         capabilities, missing = _capability_limits(module, status)
@@ -138,6 +170,7 @@ def modules():
             "command": command,
             "expected_version": module.version,
             "version": version,
+            "minimum_python": ".".join(map(str, module.minimum_python)),
             "status": status,
             "cli_status": cli_status,
             "cli_path": str(path) if path else None,

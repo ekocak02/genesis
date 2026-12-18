@@ -2,6 +2,24 @@
 
 GENESIS keeps a project-local checkpoint so another agent can continue work in a fresh session. The receiving agent sees the last recorded step, blocker, suggested next step and evidence state. The record grants zero authority. A trusted application can own the job selection and keep it out of the agent's context. A manual CLI is also available.
 
+## Seven optional modules
+
+Core can be used on its own. Choose any of these independently deployable modules according to the job.
+
+| Module | Role | Boundary |
+| --- | --- | --- |
+| [Cortex](https://github.com/ekocak02/genesis-cortex) | Retrieve earlier decisions and verify their supporting quotes. | Read approved records and obtain explicit approval for edits. |
+| [Senses](https://github.com/ekocak02/genesis-senses) | Read sources and return observations bound to their revisions. | Source access and provider capabilities require verification. |
+| [HANDS](https://github.com/ekocak02/genesis-hands) | Preview and apply approved actions, then reconcile their effects. | The trusted application authorizes the exact plan. |
+| [GUARDIAN](https://github.com/ekocak02/genesis-guardian) | Verify a candidate against a fixed contract and trusted evidence. | The application verifies current inputs and authorizes delivery separately. |
+| [Nexus](https://github.com/ekocak02/genesis-nexus) | Coordinate task dependencies, assignments, revisions and reviews. | The host controls the ledger, tickets, participant identities and acceptance. |
+| [Pulse](https://github.com/ekocak02/genesis-pulse) | Evaluate events and deadlines, and report when another check is due. | The host supplies trusted event coverage, schedules checks and authorizes any response. |
+| [Evolution](https://github.com/ekocak02/genesis-evolution) | Compare scored experiments against a fixed plan and retain lessons. | The host pins the plan, validates the measurements and decides adoption. |
+
+For example, open or resume a Core job, consult Cortex for a prior decision and Senses for current evidence, then have HANDS prepare an approved output and GUARDIAN verify it. When the work needs multiple participants, a trusted host can coordinate their assignments with Nexus. The host can use Pulse to evaluate a review deadline, or Evolution to compare recorded outcomes of two candidate approaches. Checkpoint the verified progress, evidence and any blockers in Core. Each module is optional. `genesis modules` is a discovery command. The user or agent chooses modules to consult, and the trusted application controls its invocations and approvals. Core supplies no automatic routing or scheduling.
+
+Nexus, Pulse and Evolution require Python 3.12 or newer. Use an environment that satisfies the selected modules' requirements. Module discovery checks local package metadata and does not exercise the modules' capabilities.
+
 ## Run locally
 
 Use Python 3.11 or newer. The runtime uses only the Python standard library. Project files use POSIX directory operations and this release has been exercised on Linux. From a source checkout, run `python3 -m genesis_core` from the package root. To use the source in another project, make the checkout available on `PYTHONPATH`, or use an environment containing the local package. Once installed in that environment, `genesis` and `python -m genesis_core` accept the same arguments. Run commands from the project where the job belongs. Job data lives in `.genesis/state.db` in that project.
@@ -61,13 +79,15 @@ The [sample offer application](examples/offer/README.md) shows how a trusted hos
 
 ## Install the project skill
 
-Run `genesis skills --target agy`, `genesis skills --target claude`, or `genesis skills --target both` explicitly in the destination project. The command copies one bundled skill and its four references to `.agents/skills/genesis` for AGY and `.claude/skills/genesis` for Claude Code. Each destination must be unused. Project skill creation uses POSIX directory operations. This release is exercised on Linux.
+Run `genesis skills --target agy`, `genesis skills --target claude`, or `genesis skills --target both` explicitly in the destination project. The command copies one bundled skill and its seven module references to `.agents/skills/genesis` for AGY and `.claude/skills/genesis` for Claude Code. Each destination must be unused. Project skill creation uses POSIX directory operations. This release is exercised on Linux.
 
 The agents' project mechanisms handle automatic discovery. You can also explicitly ask to use GENESIS or continue a named job. Check path and version alignment with `genesis doctor` before relying on discovery. Start a fresh agent session for a handoff.
 
 `doctor` reports the running Python and CLI, compares project skill files against the bundled copy, and lists known same-name profile paths and executables visible on `PATH`. A matched launcher is declared by a local distribution manifest. Agent and module execution, loader precedence, permissions, hardware, and optional provider functionality require independent checks. The diagnostic launches no processes and creates no project records. If the command itself fails to start, check the Python prerequisite in a trusted local environment with `python3 --version`.
 
-`genesis modules` reports the expected and discovered package versions for Cortex, Senses, HANDS and GUARDIAN. A compatible version is a local metadata match. Missing packages or unsupported platforms block the affected capabilities. PDF extraction, browser observation and offer document generation report missing provider packages if their metadata is absent. Verify each capability through the application. The user or agent chooses the modules to consult.
+An existing project skill that differs from the current bundle is reported as `conflict`. To refresh it, inspect the existing files and same-name candidates first. If its project path is a real directory in a safe location, close sessions using it and move the entire directory to a new backup path outside the agents' skill discovery directories. Retain the backup with any local edits. Run the skill installation command for that target and check `genesis doctor` again. Repeat for the other target if needed, or use `--target both` once both destinations are unused. Review and preserve any local instructions you still need in the project's own agent instructions or separate reviewed skill. Keep the backup available for recovery. A customized GENESIS copy will continue to differ from the bundle. Resolve discovery conflicts before relying on a fresh agent session.
+
+`genesis modules` reports the expected and discovered package versions for all seven modules. HANDS 0.1.1 is the current supported release, and 0.1.0 remains compatible for the unchanged capabilities. A compatible version is a local metadata match. Missing packages or unsupported platforms block the affected capabilities. PDF extraction, browser observation and offer document generation report missing provider packages if their metadata is absent. Verify each capability through the application. The user or agent chooses the modules to consult.
 
 ## Test
 

@@ -60,7 +60,11 @@ class CatalogTests(unittest.TestCase):
         self.assertTrue(report["python"]["supported"])
         self.assertEqual(report["cli"]["status"], "missing")
         self.assertTrue(all(client["status"] == "missing" for client in report["clients"].values()))
-        self.assertEqual([item["status"] for item in report["modules"]], ["missing"] * 4)
+        self.assertEqual([item["status"] for item in report["modules"]], ["missing"] * 7)
+        self.assertTrue(all(
+            all(state == "blocked" for state in item["capabilities"].values())
+            for item in report["modules"]
+        ))
         self.assertEqual(list(self.project.iterdir()), [])
 
     def test_modules_report_single_compatible_package_without_importing_it(self):
@@ -69,7 +73,9 @@ class CatalogTests(unittest.TestCase):
         with patch("subprocess.Popen", side_effect=AssertionError("unexpected process")):
             result = catalog.modules()
         entries = {module["name"]: module for module in result["modules"]}
-        self.assertEqual(set(entries), {"cortex", "senses", "hands", "guardian"})
+        self.assertEqual(set(entries), {
+            "cortex", "senses", "hands", "guardian", "nexus", "pulse", "evolution",
+        })
         self.assertEqual(entries["senses"]["status"], "compatible")
         self.assertEqual(entries["senses"]["cli_status"], "matched")
         self.assertIn("file_observation", entries["senses"]["capabilities"])
@@ -77,6 +83,38 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(entries["senses"]["capabilities"]["pdf_extraction"], "missing_prerequisites")
         self.assertEqual(entries["senses"]["missing_capability_requirements"]["pdf_extraction"], ["pypdfium2"])
         self.assertTrue(all(entries[name]["status"] == "missing" for name in entries.keys() - {"senses"}))
+
+    def test_new_modules_require_python_312_without_importing_or_running_them(self):
+        expected = {
+            "nexus": {"task_coordination", "revision_review", "lease_recovery", "effect_receipts"},
+            "pulse": {"event_evaluation", "deadline_evaluation", "request_tracking"},
+            "evolution": {"experiment_comparison", "lesson_ledger"},
+        }
+        for name in expected:
+            self.launcher(f"genesis-{name}")
+            self.distribution(f"genesis-{name}", "0.1.0", claim_launcher=True)
+        self.distribution("genesis-cortex", "0.2.0")
+
+        for python, status, capability_state in (
+            ((3, 11, 9), "incompatible", "blocked"),
+            ((3, 12, 0), "compatible", "unverified"),
+        ):
+            with self.subTest(python=python), patch("sys.version_info", python), patch(
+                "subprocess.Popen", side_effect=AssertionError("unexpected process")
+            ):
+                result = catalog.modules()
+                entries = {item["name"]: item for item in result["modules"]}
+                self.assertEqual(result["authority"], "none")
+                self.assertEqual(entries["cortex"]["status"], "compatible")
+                for name, capabilities in expected.items():
+                    entry = entries[name]
+                    self.assertEqual(entry["status"], status)
+                    self.assertEqual(entry["minimum_python"], "3.12")
+                    self.assertEqual(entry["version"], "0.1.0")
+                    self.assertEqual(entry["expected_version"], "0.1.0")
+                    self.assertEqual(entry["cli_status"], "matched")
+                    self.assertEqual(entry["capabilities"], dict.fromkeys(capabilities, capability_state))
+                    self.assertEqual(entry["missing_capability_requirements"], {})
 
     def test_wrong_version_duplicate_metadata_and_unverified_launchers(self):
         self.launcher("genesis-cortex")
@@ -93,6 +131,25 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(result["cli"]["status"], "unverified")
         self.assertEqual(result["clients"]["agy"]["status"], "unverified")
 
+    def test_hands_current_version_is_expected_and_compatible(self):
+        self.distribution("genesis-hands", "0.1.1")
+        entry = next(item for item in catalog.modules()["modules"] if item["name"] == "hands")
+        self.assertEqual(entry["expected_version"], "0.1.1")
+        self.assertEqual(entry["status"], "compatible")
+
+    def test_hands_previous_version_is_explicitly_compatible(self):
+        self.distribution("genesis-hands", "0.1.0")
+        entry = next(item for item in catalog.modules()["modules"] if item["name"] == "hands")
+        self.assertEqual(entry["expected_version"], "0.1.1")
+        self.assertEqual(entry["version"], "0.1.0")
+        self.assertEqual(entry["status"], "compatible")
+
+    def test_other_hands_patch_version_is_not_assumed_compatible(self):
+        self.distribution("genesis-hands", "0.1.2")
+        entry = next(item for item in catalog.modules()["modules"] if item["name"] == "hands")
+        self.assertEqual(entry["status"], "incompatible")
+        self.assertTrue(all(state == "blocked" for state in entry["capabilities"].values()))
+
     def test_both_targets_contain_identical_packaged_skill_and_references(self):
         result = catalog.skills("both")
         self.assertEqual(result["installed"], [".agents/skills/genesis", ".claude/skills/genesis"])
@@ -101,7 +158,11 @@ class CatalogTests(unittest.TestCase):
             tree = self.project / destination
             copied.append({str(path.relative_to(tree)): path.read_bytes() for path in tree.rglob("*.md")})
         self.assertEqual(copied[0], copied[1])
-        self.assertEqual(set(copied[0]), {"SKILL.md", "references/cortex.md", "references/senses.md", "references/hands.md", "references/guardian.md"})
+        self.assertEqual(set(copied[0]), {
+            "SKILL.md", "references/cortex.md", "references/senses.md", "references/hands.md",
+            "references/guardian.md", "references/nexus.md", "references/pulse.md",
+            "references/evolution.md",
+        })
         reported = catalog.doctor()
         self.assertEqual(result["skill_version"], reported["cli"]["version"])
         self.assertTrue(all(skill["status"] == "matched" for skill in reported["skills"].values()))
