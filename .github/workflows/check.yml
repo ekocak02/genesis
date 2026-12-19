@@ -35,25 +35,25 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: ekocak02/genesis-cortex
-          ref: 2d2fcfed02a2b6375fc2106341782a17d5f58528
+          ref: 70d5545988f3d46f09c37f3dbbf92b6c5f264cf1
           path: genesis-cortex
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: ekocak02/genesis-senses
-          ref: 959a79fb19b9a7233a05db525d588d6fdd47feed
+          ref: 326e87de8f1077cbcbadf836c7eab35ee79dbadf
           path: genesis-senses
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: ekocak02/genesis-hands
-          ref: c2301fc673d6033849432f5af6a96aaff0f0a760
+          ref: d6e1118bafd82239d9f9dfaf28d042e9866c8d28
           path: genesis-hands
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: ekocak02/genesis-guardian
-          ref: b38e260b2c3f7d088cb58d02877678d3b44027de
+          ref: 18df8bd0dab6835d773a7443f582354df6c77ea0
           path: genesis-guardian
           persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
