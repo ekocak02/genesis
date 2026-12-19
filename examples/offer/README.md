@@ -2,7 +2,7 @@
 
 This Linux example owns the authorization, pricing, checks and recipient. GENESIS stores a progress card with file references. Only the example can publish to its private local recipient. No network, external customer or live model is involved.
 
-Use a trusted Python 3.11+ environment with GENESIS Core, Cortex 0.2.0, Senses 0.3.0, HANDS 0.1.1 or 0.1.0 with its document dependencies, and Guardian 0.1.0. A job's grant binds the exact module versions present at initialization, including the chosen HANDS version. HANDS needs DejaVu Sans, Poppler, a local filesystem with renameat2 and a private working directory. Its office.offer template produces Turkish PDF and DOCX files. The example's interface and decisions are in English.
+Use a trusted Python 3.11+ environment with GENESIS Core, Cortex 0.2.0 or 0.3.0, Senses 0.3.0, HANDS 0.1.1 or 0.1.0 with its document dependencies, and Guardian 0.1.0. A job's grant binds the exact module versions present at initialization, including the chosen Cortex and HANDS versions. Moving between supported versions requires a new job and its own grant. HANDS needs DejaVu Sans, Poppler, a local filesystem with renameat2 and a private working directory. Its office.offer template produces Turkish PDF and DOCX files. The example's interface and decisions are in English.
 
 From a source checkout with the four modules in sibling directories, use an interpreter that already has python-docx and ReportLab. Keep the working directory out of PYTHONPATH.
 

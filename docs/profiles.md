@@ -6,7 +6,7 @@ Use reviewed Git checkouts with the profile gates below. Put Core (for example, 
 python3 -IB scripts/check_profile.py > ../discovery.json
 ```
 
-The command builds each sdist and its wheel offline, installs the eight wheels without dependencies in one disposable environment, and compares Core's `modules` and `doctor` reports. It checks launcher paths and versions, calls seven help commands and checks the hash returned by Guardian for a synthetic contract. No skills are installed. Optional providers, document output, handoffs and delivery require separate checks.
+The command builds each sdist and its wheel offline, installs the eight wheels without dependencies in one disposable environment, and compares Core's `modules` and `doctor` reports. The expected Cortex catalog version is 0.3.0, and an explicit 0.2.0 checkout is compatible with both reports. It checks launcher paths and versions, calls seven help commands and checks the hash returned by Guardian for a synthetic contract. No skills are installed. Optional providers, document output, handoffs and delivery require separate checks.
 
 On success stdout contains JSON. Each distribution records its full Git HEAD, dirty flag, version, Python requirement, smoke environment and SHA-256 hashes of the exact artifacts. A dirty tree is a development snapshot. Keep the checkouts stationary during the build. The before/after Git checks cannot detect every concurrent edit. Never include the generated manifest in the build inputs.
 
@@ -24,7 +24,7 @@ Every `profiles` entry has `executed: false`. The required IDs describe what to 
 
 | Scope | Owner | Cases | Command from owner root |
 | --- | --- | ---: | --- |
-| Offer source and installed, including recipient readback | Core | 43 per run | `GENESIS_OFFER_PYTHON=/absolute/path/to/python3 python3 -IB scripts/check_offer.py` and the [installed Offer check](../README.md#test) |
+| Offer source and installed, including recipient readback | Core | 45 per run | `GENESIS_OFFER_PYTHON=/absolute/path/to/python3 python3 -IB scripts/check_offer.py` and the [installed Offer check](../README.md#test) |
 | Pinned deadline and review integration | Pulse | 34 | `python3 -B tests/check_nexus.py ../genesis-nexus` |
 | Document generation | HANDS | 16 | `python3 -B -m examples.check_workbench` |
 | Price boundary, stale inputs and single delivery with HANDS | Guardian | 5 | `PYTHONPATH="$PWD:$PWD/../genesis-hands:$PWD/../genesis-hands/examples" python3 -B tests/check_workbench.py -v` |

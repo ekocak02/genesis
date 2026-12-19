@@ -48,7 +48,7 @@ def profiles(repos):
 
     return {
         "offer": gate("core", ["core", "cortex", "senses", "hands", "guardian"],
-                      "scripts/check_offer.py", "scripts/check_offer.py", "REQUIRED_IDS", 43),
+                      "scripts/check_offer.py", "scripts/check_offer.py", "REQUIRED_IDS", 45),
         "pulse-nexus": gate("pulse", ["pulse", "nexus"], "tests/check_nexus.py",
                             "tests/check_nexus.py", "REQUIRED_TESTS", 34),
         "hands-workbench": gate("hands", ["hands"], "examples/check_workbench.py",
@@ -69,8 +69,12 @@ def catalog(doctor, entries, versions, bin_dir):
             "Catalog membership mismatch")
     for entry in entries:
         name = entry["name"]
+        expected = entry["expected_version"]
+        compatible_version = versions[name] == expected or (
+            name == "cortex" and versions[name] == "0.2.0" and expected == "0.3.0"
+        )
         require(entry["status"] == "compatible"
-                and entry["version"] == versions[name] == entry["expected_version"]
+                and entry["version"] == versions[name] and compatible_version
                 and entry["cli_status"] == "matched"
                 and entry["cli_path"] == str(bin_dir / f"genesis-{name}"),
                 f"{name}: version or launcher mismatch")

@@ -28,8 +28,8 @@ class OfferGate(unittest.TestCase):
         return stream.getvalue()
 
     def test_all_required_ids_pass(self):
-        self.assertEqual(len(REQUIRED_IDS), 43)
-        self.assertEqual(len(set(REQUIRED_IDS)), 43)
+        self.assertEqual(len(REQUIRED_IDS), 45)
+        self.assertEqual(len(set(REQUIRED_IDS)), 45)
         self.check([named_case(name) for name in REQUIRED_IDS], True)
 
     def test_missing_required_id_rejected(self):

@@ -29,6 +29,7 @@ REQUIRED_IDS = (
     "test_offer.Offer.test_final_checkpoint_extra_revision",
     "test_offer.Offer.test_final_checkpoint_missing_proof",
     "test_offer.Offer.test_generation",
+    "test_offer.Offer.test_grant_binds_exact_supported_cortex_version",
     "test_offer.Offer.test_grant_binds_exact_supported_hands_version",
     "test_offer.Offer.test_lost_core",
     "test_offer.Offer.test_mismatched_delivery",
@@ -49,6 +50,7 @@ REQUIRED_IDS = (
     "test_offer.Offer.test_stale_pending",
     "test_offer.Offer.test_terminal_fault_is_visible_and_stable",
     "test_offer.Offer.test_truncated_observation",
+    "test_offer.Offer.test_unsupported_cortex_version",
     "test_offer.Offer.test_unsupported_hands_version",
 )
 

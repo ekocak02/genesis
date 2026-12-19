@@ -1,6 +1,7 @@
 import contextlib
 import importlib.metadata
 import os
+import shutil
 from pathlib import Path
 import tempfile
 import unittest
@@ -130,6 +131,20 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(entries["guardian"]["status"], "ambiguous")
         self.assertEqual(result["cli"]["status"], "unverified")
         self.assertEqual(result["clients"]["agy"]["status"], "unverified")
+
+    def test_cortex_current_and_previous_versions_are_compatible(self):
+        for version in ("0.2.0", "0.3.0", "0.3.1"):
+            with self.subTest(version=version):
+                self.distribution("genesis-cortex", version)
+                result = catalog.doctor()
+                entry = next(item for item in result["modules"] if item["name"] == "cortex")
+                shutil.rmtree(self.site / f"genesis_cortex-{version}.dist-info")
+                self.assertEqual(result["authority"], "none")
+                self.assertEqual(entry["expected_version"], "0.3.0")
+                self.assertEqual(entry["version"], version)
+                compatible = version in ("0.2.0", "0.3.0")
+                self.assertEqual(entry["status"], "compatible" if compatible else "incompatible")
+                self.assertEqual(set(entry["capabilities"].values()), {"unverified" if compatible else "blocked"})
 
     def test_hands_current_version_is_expected_and_compatible(self):
         self.distribution("genesis-hands", "0.1.1")

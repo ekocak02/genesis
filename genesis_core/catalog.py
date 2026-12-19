@@ -34,10 +34,11 @@ class Module:
 
 _MODULES = (
     Module(
-        "cortex", "0.2.0", "Retrieve and verify prior decisions.", "Decision query and approved records",
+        "cortex", "0.3.0", "Retrieve and verify prior decisions.", "Decision query and approved records",
         "Candidate decision, evidence quote and verification result",
         "Read scoped records and obtain explicit approval to change them.",
         "Decision retrieval and quote verification are unavailable.", ("record_retrieval", "quote_verification"),
+        additional_compatible_versions=("0.2.0",),
     ),
     Module(
         "senses", "0.3.0", "Read and compare revision-bound observations.", "Approved file and expected revision",

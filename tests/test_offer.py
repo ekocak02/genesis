@@ -35,13 +35,21 @@ class Offer(unittest.TestCase):
         self.receiver = self.root / "recipient"
         self.candidate = self.root / "candidate"
 
-    def call(self, *args, code=0, omit=None, core=False, hands_version=None):
+    def call(self, *args, code=0, omit=None, core=False, hands_version=None, cortex_version=None):
         roots = [CORE] + [CORE.parent / ("genesis-" + n) for n in MODULES if n != omit]
         if hands_version is not None:
             metadata_root = self.home / ("hands-" + hands_version)
             info = metadata_root / f"genesis_hands-{hands_version}.dist-info"
             info.mkdir(parents=True, exist_ok=True)
             (info / "METADATA").write_text(f"Name: genesis-hands\nVersion: {hands_version}\n")
+            roots.insert(0, metadata_root)
+        if cortex_version is not None:
+            # The stub exposes only the alternate version. A failed grant check
+            # must precede any attempt to query Cortex or publish output.
+            metadata_root = self.home / ("cortex-" + cortex_version)
+            package = metadata_root / "genesis_cortex"
+            package.mkdir(parents=True, exist_ok=True)
+            (package / "__init__.py").write_text(f"__version__ = {cortex_version!r}\n")
             roots.insert(0, metadata_root)
         env = dict(HOME=str(self.home), TMPDIR=str(self.home), PATH=os.defpath,
                    PYTHONPATH=os.pathsep.join(map(str, roots)), PYTHONNOUSERSITE="1",
@@ -285,6 +293,27 @@ class Offer(unittest.TestCase):
         self.assertEqual(grant["versions"], result["versions"])
         self.block("permission missing or stale", hands_version="0.1.1")
         self.assertEqual(self.call("resume", "valid", hands_version="0.1.0")["state"], "delivered")
+        self.check_receiver()
+
+    def test_unsupported_cortex_version(self):
+        result = self.call("init", "valid", code=1, cortex_version="0.3.1")
+        self.assertEqual(result["reason"], "module version mismatch")
+        self.assertFalse((self.root / "grant.json").exists())
+        self.assertFalse(self.receiver.exists())
+
+    def test_grant_binds_exact_supported_cortex_version(self):
+        result = self.call("init", "valid")
+        version = result["versions"]["cortex"]
+        self.assertIn(version, ("0.2.0", "0.3.0"))
+        grant = (self.root / "grant.json").read_bytes()
+        self.assertEqual(json.loads(grant)["versions"], result["versions"])
+        journal = (self.root / "host.json").read_bytes()
+        alternate = "0.3.0" if version == "0.2.0" else "0.2.0"
+        self.block("permission missing or stale", cortex_version=alternate)
+        self.assertEqual((self.root / "grant.json").read_bytes(), grant)
+        self.assertEqual((self.root / "host.json").read_bytes(), journal)
+        self.assertFalse(self.candidate.exists())
+        self.assertEqual(self.call("resume", "valid")["state"], "delivered")
         self.check_receiver()
 
     def test_output(self):

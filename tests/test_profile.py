@@ -45,3 +45,19 @@ class Profile(unittest.TestCase):
         entry["cli_status"] = "missing"
         with self.assertRaises(ValueError):
             profile.catalog(doctor, [entry], versions, Path("/bin"))
+
+
+    def test_cortex_profile_allows_only_the_explicit_previous_version(self):
+        entry = dict(name="cortex", status="compatible", version="0.2.0",
+                     expected_version="0.3.0", cli_status="matched", cli_path="/bin/genesis-cortex")
+        doctor = dict(cli=dict(status="matched", version="1", path="/bin/genesis"),
+                      modules=[entry], python=dict(supported=True))
+        for version in ("0.2.0", "0.3.0"):
+            with self.subTest(version=version):
+                entry["version"] = version
+                profile.catalog(doctor, [entry], {"cortex": version, "core": "1"}, Path("/bin"))
+        with self.assertRaises(ValueError):
+            profile.catalog(doctor, [entry], {"cortex": "0.2.0", "core": "1"}, Path("/bin"))
+        entry["version"] = "0.3.1"
+        with self.assertRaises(ValueError):
+            profile.catalog(doctor, [entry], {"cortex": "0.3.1", "core": "1"}, Path("/bin"))
